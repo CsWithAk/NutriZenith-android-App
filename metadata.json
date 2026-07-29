@@ -1,0 +1,6 @@
+{
+  "name": "NutriZenith",
+  "description": "NutriZenith: Powered by Explainable AI - Reach Your Peak Health with Explainable AI",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
