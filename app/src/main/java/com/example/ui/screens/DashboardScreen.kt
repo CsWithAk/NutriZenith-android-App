@@ -1,7 +1,16 @@
 package com.example.ui.screens
 
+import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -819,15 +829,32 @@ fun AIAdvisorView(viewModel: NutritionViewModel) {
             // MULTIMODAL CAMERA PLATE SCANNER SUB-MODE
             val context = LocalContext.current
             val plateScrollState = rememberScrollState()
-            
-            // List of high quality simulated foods to pick from since emulators don't have cameras
-            val simulatedPlates = listOf(
-                "Veggie Avocado Salad Bowl",
-                "Pan Fried Salmon with Brown Rice",
-                "Fruit Medley with Yogurt",
-                "High Protein Paneer Tikka Bowl"
-            )
-            var selectedSimulatedPlateIdx by remember { mutableStateOf(0) }
+            var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+            val galleryLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.GetContent()
+            ) { uri ->
+                if (uri != null) {
+                    try {
+                        val bitmap = if (Build.VERSION.SDK_INT < 28) {
+                            @Suppress("DEPRECATION")
+                            MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+                        } else {
+                            val source = ImageDecoder.createSource(context.contentResolver, uri)
+                            ImageDecoder.decodeBitmap(source)
+                        }
+                        selectedBitmap = bitmap
+                        if (bitmap != null) {
+                            viewModel.analyzeFoodImage(
+                                bitmap,
+                                "Analyze this food plate photo for nutritional content, macronutrients, estimated calories, and health recommendations."
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.e("DashboardScreen", "Error loading selected image", e)
+                    }
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -843,64 +870,95 @@ fun AIAdvisorView(viewModel: NutritionViewModel) {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "Select a meal/plate below to simulate taking/uploading a food photograph, then call our Gemini Vision AI engine to estimate macro nutrients, calories and healthy replacements!",
+                    "Upload or capture a food photograph, then call our Gemini Vision AI engine to estimate macronutrients, calories, and healthy meal replacements!",
                     fontSize = 13.sp,
                     color = Color.Gray,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
                 )
 
-                // Render selectable simulated food thumbnails
+                // Photo Selection Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Simulate Camera Capture Select:", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        simulatedPlates.forEachIndexed { idx, name ->
-                            Row(
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (selectedBitmap != null) {
+                            Image(
+                                bitmap = selectedBitmap!!.asImageBitmap(),
+                                contentDescription = "Selected Plate Photo",
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { selectedSimulatedPlateIdx = idx }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = selectedSimulatedPlateIdx == idx,
-                                    onClick = { selectedSimulatedPlateIdx = idx }
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(name, fontSize = 14.sp, fontWeight = if (selectedSimulatedPlateIdx == idx) FontWeight.Bold else FontWeight.Normal)
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Action Call to Scan
-                Button(
-                    onClick = {
-                        // Pass simulated food plate details in as a bitmap
-                        // Create a simple custom bitmap placeholder or decode from launcher foreground to provide a valid non-null bitmap to fulfill constraints
-                        val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.img_app_icon)
-                        if (bitmap != null) {
-                            viewModel.analyzeFoodImage(
-                                bitmap,
-                                "The food item selected is: ${simulatedPlates[selectedSimulatedPlateIdx]}"
+                                    .height(180.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                                contentScale = ContentScale.Crop
                             )
+                            Spacer(modifier = Modifier.height(12.dp))
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(110.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        imageVector = Icons.Default.AddPhotoAlternate,
+                                        contentDescription = "Upload Plate",
+                                        modifier = Modifier.size(36.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        "No photo selected",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
                         }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("scan_plate_button")
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PhotoCamera, "Camera")
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Analyze Plate via Vision AI", fontWeight = FontWeight.Bold)
+
+                        Button(
+                            onClick = { galleryLauncher.launch("image/*") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("upload_plate_button")
+                        ) {
+                            Icon(Icons.Default.UploadFile, "Upload Photo")
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Select Food Photo from Gallery", fontWeight = FontWeight.Bold)
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                val bitmap = selectedBitmap ?: BitmapFactory.decodeResource(context.resources, R.drawable.img_app_icon)
+                                if (bitmap != null) {
+                                    viewModel.analyzeFoodImage(
+                                        bitmap,
+                                        "Analyze this food plate photo for nutritional content, macronutrients, estimated calories, and health recommendations."
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("scan_plate_button")
+                        ) {
+                            Icon(Icons.Default.PhotoCamera, "Scan Plate")
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Analyze Plate via Vision AI", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
@@ -1235,9 +1293,11 @@ fun ProfileSettingsView(viewModel: NutritionViewModel) {
     val plan by viewModel.todayPlan.collectAsState(null)
     val mealsEaten by viewModel.todayMeals.collectAsState(emptyList())
 
+    val context = LocalContext.current
     val scrollState = rememberScrollState()
     var isEditingProfile by remember { mutableStateOf(false) }
     var showPDFReportDialog by remember { mutableStateOf(false) }
+    var pdfSavedPath by remember { mutableStateOf<String?>(null) }
 
     val u = user
 
@@ -1861,19 +1921,213 @@ fun ProfileSettingsView(viewModel: NutritionViewModel) {
                     Text(plan?.xaiBenefits ?: "Tailored meal planning supports cardiovascular repair and metabolic protection.", fontSize = 12.sp)
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("PDF generation complete. Simulated download successful to 'Documents/NutriZenith_Clinical_Report.pdf'.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    if (pdfSavedPath != null) {
+                        Text(
+                            "PDF Report saved successfully to:\n$pdfSavedPath",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        Text(
+                            "Click 'Download PDF' to save your clinical report into your device's Documents directory.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = { showPDFReportDialog = false }) {
+                Button(onClick = {
+                    val path = generateAndSavePdfReport(context, user, plan, mealsEaten)
+                    if (path != null) {
+                        pdfSavedPath = path
+                        Toast.makeText(context, "Report saved to $path", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(context, "Failed to download PDF report", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
                     Text("Download PDF")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPDFReportDialog = false }) {
-                    Text("Cancel")
+                TextButton(onClick = {
+                    pdfSavedPath = null
+                    showPDFReportDialog = false
+                }) {
+                    Text(if (pdfSavedPath != null) "Close" else "Cancel")
                 }
             }
         )
     }
+}
+
+fun generateAndSavePdfReport(
+    context: android.content.Context,
+    user: com.example.data.model.User?,
+    plan: com.example.data.model.NutritionPlan?,
+    meals: List<com.example.data.model.MealHistory>
+): String? {
+    val pdfDocument = android.graphics.pdf.PdfDocument()
+    val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
+    val page = pdfDocument.startPage(pageInfo)
+    val canvas: android.graphics.Canvas = page.canvas
+
+    val paint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.BLACK
+        textSize = 11f
+    }
+    val titlePaint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(18, 100, 60)
+        textSize = 18f
+        isFakeBoldText = true
+    }
+    val headerPaint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(30, 30, 30)
+        textSize = 13f
+        isFakeBoldText = true
+    }
+    val linePaint = android.graphics.Paint().apply {
+        color = android.graphics.Color.LTGRAY
+        strokeWidth = 1f
+    }
+
+    var y = 50f
+    val x = 40f
+    val maxX = 555f
+    val formattedDate = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+
+    canvas.drawText("NUTRIZENITH CLINICAL NUTRITION SUMMARY", x, y, titlePaint)
+    y += 24f
+
+    paint.textSize = 10f
+    paint.color = android.graphics.Color.GRAY
+    canvas.drawText("Date Compiled: $formattedDate", x, y, paint)
+    y += 15f
+    canvas.drawLine(x, y, maxX, y, linePaint)
+    y += 20f
+
+    paint.textSize = 11f
+    paint.color = android.graphics.Color.BLACK
+
+    fun drawSectionHeader(title: String) {
+        canvas.drawText(title, x, y, headerPaint)
+        y += 18f
+    }
+
+    fun drawWrappedText(text: String, indent: Float = 0f) {
+        val maxLineWidth = maxX - (x + indent)
+        val words = text.split(" ")
+        var currentLine = ""
+        for (word in words) {
+            val testLine = if (currentLine.isEmpty()) word else "$currentLine $word"
+            if (paint.measureText(testLine) <= maxLineWidth) {
+                currentLine = testLine
+            } else {
+                canvas.drawText(currentLine, x + indent, y, paint)
+                y += 15f
+                currentLine = word
+            }
+        }
+        if (currentLine.isNotEmpty()) {
+            canvas.drawText(currentLine, x + indent, y, paint)
+            y += 15f
+        }
+    }
+
+    // 1. Patient Profile
+    drawSectionHeader("1. Patient Demographic & Medical Profile")
+    drawWrappedText("• Name: ${user?.name ?: "Personalized User"}")
+    drawWrappedText("• Demographics: ${user?.age ?: "--"} yrs | Gender: ${user?.gender ?: "--"}")
+    drawWrappedText("• Height/Weight: ${user?.height ?: "--"} cm / ${user?.weight ?: "--"} kg (Target: ${user?.targetWeight ?: "--"} kg)")
+    drawWrappedText("• BMI Parameters: ${if (user != null) String.format("%.1f", user.bmi) else "--"} (${user?.bmiCategory ?: "Normal"})")
+    drawWrappedText("• Active Medical Status: ${user?.medicalConditions?.ifEmpty { "Nil declared" } ?: "Nil declared"}")
+    drawWrappedText("• Known Allergies: ${user?.allergies?.ifEmpty { "Nil declared" } ?: "Nil declared"}")
+    drawWrappedText("• Lifestyle: ${user?.activityLevel ?: "Active"} | Goal: ${user?.dailyGoal ?: "Healthy Lifestyle"}")
+    y += 10f
+
+    // 2. Nutrition Plan Details
+    drawSectionHeader("2. Prescribed Clinical Nutrition Plan")
+    drawWrappedText("• Daily Energy Target: ${plan?.calorieTarget ?: 2000} kcal")
+    drawWrappedText("• Macronutrient Targets: Proteins ${plan?.proteinTargetG ?: 0}g | Carbs ${plan?.carbsTargetG ?: 0}g | Fats ${plan?.fatsTargetG ?: 0}g")
+    drawWrappedText("• Diet Type / Cuisine: ${user?.preferredCuisine ?: "General"}")
+    y += 10f
+
+    // 3. XAI Rationale & Health Benefits
+    drawSectionHeader("3. AI Clinical Rationale & Health Benefits")
+    drawWrappedText("Rationale: ${plan?.xaiReasoning ?: "Compiled from patient profile constraints."}")
+    y += 4f
+    drawWrappedText("Health Benefits: ${plan?.xaiBenefits ?: "Tailored meal planning supports cardiovascular repair and metabolic protection."}")
+    y += 10f
+
+    // 4. Logged Meals Summary
+    if (meals.isNotEmpty()) {
+        drawSectionHeader("4. Logged Daily Intake Summary (${meals.size} items)")
+        for (meal in meals.take(5)) {
+            drawWrappedText("• ${meal.mealType}: ${meal.foodName} - ${meal.calories} kcal (P: ${meal.proteinG}g, C: ${meal.carbsG}g, F: ${meal.fatsG}g)")
+        }
+        y += 10f
+    }
+
+    canvas.drawLine(x, y, maxX, y, linePaint)
+    y += 15f
+    paint.textSize = 9f
+    paint.color = android.graphics.Color.GRAY
+    canvas.drawText("Generated securely by NutriZenith AI Medical Nutrition Engine. Confidential Record.", x, y, paint)
+
+    pdfDocument.finishPage(page)
+
+    val fileName = "NutriZenith_Clinical_Report_${System.currentTimeMillis()}.pdf"
+    var savedPath: String? = null
+
+    try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val contentValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/NutriZenith")
+            }
+            val uri = resolver.insert(MediaStore.Files.getContentUri("external"), contentValues)
+            if (uri != null) {
+                resolver.openOutputStream(uri)?.use { outputStream ->
+                    pdfDocument.writeTo(outputStream)
+                }
+                savedPath = "Documents/NutriZenith/$fileName"
+            }
+        }
+        
+        if (savedPath == null) {
+            @Suppress("DEPRECATION")
+            val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+            val nutriDir = java.io.File(docsDir, "NutriZenith")
+            if (!nutriDir.exists()) {
+                nutriDir.mkdirs()
+            }
+            val file = java.io.File(nutriDir, fileName)
+            java.io.FileOutputStream(file).use { outputStream ->
+                pdfDocument.writeTo(outputStream)
+            }
+            savedPath = file.absolutePath
+        }
+    } catch (e: Exception) {
+        e.printStackTrace()
+        try {
+            val appDocsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
+            val fallbackFile = java.io.File(appDocsDir, fileName)
+            java.io.FileOutputStream(fallbackFile).use { outputStream ->
+                pdfDocument.writeTo(outputStream)
+            }
+            savedPath = fallbackFile.absolutePath
+        } catch (ex: Exception) {
+            ex.printStackTrace()
+        }
+    } finally {
+        pdfDocument.close()
+    }
+
+    return savedPath
 }

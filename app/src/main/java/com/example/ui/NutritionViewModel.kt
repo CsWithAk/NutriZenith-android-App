@@ -119,6 +119,7 @@ class NutritionViewModel(application: Application) : AndroidViewModel(applicatio
     private suspend fun checkUserSession() {
         val user = currentUser.value
         if (user != null) {
+            repository.syncCurrentToCloud()
             if (!user.isVerified) {
                 navigateTo("email_verification")
             } else if (!user.isCompleted) {

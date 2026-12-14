@@ -186,7 +186,7 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(48.dp))
         
         Text(
-            text = "Prototype Offline Support Enabled",
+            text = "NutriZenith Offline Support Enabled",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
             fontWeight = FontWeight.Medium

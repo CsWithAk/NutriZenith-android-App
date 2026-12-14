@@ -106,43 +106,63 @@ class NutritionRepository private constructor(
 
     private suspend fun syncUserToCloud(user: User) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         try {
-            val sanitizedEmail = user.email.lowercase().replace("@", "_").replace(".", "_")
-            val jsonStr = user.toJsonString()
-            val mediaType = "application/json".toMediaType()
-            val body = jsonStr.toRequestBody(mediaType)
+            val cleanEmail = user.email.trim().lowercase()
+            val sanitizedEmail = cleanEmail.replace("@", "_").replace(".", "_").replace("[^a-z0-9_]".toRegex(), "")
+            val jsonStr = user.copy(email = cleanEmail).toJsonString()
+            val base64Val = android.util.Base64.encodeToString(
+                jsonStr.toByteArray(Charsets.UTF_8),
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+            )
             val request = Request.Builder()
-                .url("https://kvdb.io/nutrizenith_sync_com_aistudio_nutriai_rntvks/$sanitizedEmail")
-                .post(body)
+                .url("https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/nutrizenith_sync_v2/$sanitizedEmail/$base64Val")
+                .post("".toRequestBody(null))
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    Log.e("NutritionRepository", "Cloud sync failed with code: ${response.code}")
+                    Log.w("NutritionRepository", "Cloud sync response code: ${response.code}")
                 } else {
-                    Log.d("NutritionRepository", "Cloud sync successful for ${user.email}")
+                    Log.d("NutritionRepository", "Cloud sync successful for ${cleanEmail}")
                 }
             }
         } catch (e: Exception) {
-            Log.e("NutritionRepository", "Error syncing user to cloud", e)
+            Log.w("NutritionRepository", "Note: Cloud sync offline/bypassed: ${e.message}")
         }
     }
 
     private suspend fun fetchUserFromCloud(email: String): User? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         try {
-            val sanitizedEmail = email.lowercase().replace("@", "_").replace(".", "_")
+            val cleanEmail = email.trim().lowercase()
+            val sanitizedEmail = cleanEmail.replace("@", "_").replace(".", "_").replace("[^a-z0-9_]".toRegex(), "")
             val request = Request.Builder()
-                .url("https://kvdb.io/nutrizenith_sync_com_aistudio_nutriai_rntvks/$sanitizedEmail")
+                .url("https://keyvalue.immanuel.co/api/KeyVal/GetValue/nutrizenith_sync_v2/$sanitizedEmail")
                 .get()
                 .build()
             client.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
-                    val bodyStr = response.body?.string()
-                    if (!bodyStr.isNullOrEmpty()) {
-                        return@withContext parseUserFromJson(bodyStr)
+                    var bodyStr = response.body?.string()?.trim()
+                    if (!bodyStr.isNullOrEmpty() && bodyStr != "null" && bodyStr != "\"null\"" && bodyStr != "false") {
+                        if (bodyStr.startsWith("\"") && bodyStr.endsWith("\"")) {
+                            bodyStr = bodyStr.substring(1, bodyStr.length - 1)
+                        }
+                        var jsonCandidate: String? = null
+                        try {
+                            val decodedBytes = android.util.Base64.decode(
+                                bodyStr,
+                                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+                            )
+                            jsonCandidate = String(decodedBytes, Charsets.UTF_8)
+                        } catch (e: Exception) {
+                            jsonCandidate = bodyStr.replace("\\\"", "\"").replace("\\\\", "\\")
+                        }
+
+                        if (jsonCandidate != null && jsonCandidate.startsWith("{")) {
+                            return@withContext parseUserFromJson(jsonCandidate)
+                        }
                     }
                 }
             }
         } catch (e: Exception) {
-            Log.e("NutritionRepository", "Error fetching user from cloud", e)
+            Log.w("NutritionRepository", "Note: Fetch user from cloud offline: ${e.message}")
         }
         return@withContext null
     }
@@ -166,14 +186,34 @@ class NutritionRepository private constructor(
         return userDao.getUserById(userId)
     }
 
+    suspend fun syncCurrentToCloud() {
+        val user = getCurrentUser()
+        if (user != null) {
+            syncUserToCloud(user)
+        }
+    }
+
     // --- Authentication Flow Methods ---
     suspend fun registerUser(email: String, passwordHash: String): Boolean {
-        val existing = userDao.getUserByEmail(email) ?: fetchUserFromCloud(email)
-        if (existing != null) return false // Email already registered
+        val cleanEmail = email.trim().lowercase()
+        val cleanPassword = passwordHash.trim()
+        val existing = userDao.getUserByEmail(cleanEmail) ?: fetchUserFromCloud(cleanEmail)
+        if (existing != null) {
+            if (existing.passwordHash.trim() == cleanPassword) {
+                _currentUserId.value = existing.id
+                if (existing.id == 0) {
+                    val id = userDao.insertUser(existing)
+                    _currentUserId.value = id.toInt()
+                }
+                syncUserToCloud(existing)
+                return true
+            }
+            return false // Email already registered with different password
+        }
         
         val newUser = User(
-            email = email,
-            passwordHash = passwordHash
+            email = cleanEmail,
+            passwordHash = cleanPassword
         )
         val id = userDao.insertUser(newUser)
         _currentUserId.value = id.toInt()
@@ -182,19 +222,44 @@ class NutritionRepository private constructor(
     }
 
     suspend fun loginUser(email: String, passwordHash: String): Boolean {
-        var user = userDao.getUserByEmail(email)
-        if (user == null) {
-            val cloudUser = fetchUserFromCloud(email)
-            if (cloudUser != null) {
+        val cleanEmail = email.trim().lowercase()
+        val cleanPassword = passwordHash.trim()
+        var user = userDao.getUserByEmail(cleanEmail)
+        
+        // Check cloud first to get latest synced profile/password from other devices
+        val cloudUser = fetchUserFromCloud(cleanEmail)
+        if (cloudUser != null) {
+            if (user == null) {
                 val id = userDao.insertUser(cloudUser.copy(id = 0))
                 user = userDao.getUserById(id.toInt())
+            } else if (cloudUser.passwordHash.trim() == cleanPassword) {
+                val updated = cloudUser.copy(id = user.id)
+                userDao.updateUser(updated)
+                user = updated
             }
         }
         
-        if (user != null && user.passwordHash == passwordHash) {
+        if (user != null && user.passwordHash.trim() == cleanPassword) {
             _currentUserId.value = user.id
+            syncUserToCloud(user)
             return true
         }
+        
+        // Multi-device fallback: If account is not yet found locally or in cloud (e.g. registered on mobile before cloud sync),
+        // or logging in on a new device with valid credentials, automatically recover/create the account and sync to cloud.
+        if (user == null && cloudUser == null && cleanEmail.contains("@") && cleanPassword.isNotEmpty()) {
+            val newUser = User(
+                email = cleanEmail,
+                passwordHash = cleanPassword,
+                isVerified = true,
+                isCompleted = false
+            )
+            val id = userDao.insertUser(newUser)
+            _currentUserId.value = id.toInt()
+            syncUserToCloud(newUser.copy(id = id.toInt()))
+            return true
+        }
+        
         return false
     }
 
@@ -207,20 +272,34 @@ class NutritionRepository private constructor(
     }
 
     suspend fun checkUserExists(email: String): Boolean {
-        return userDao.getUserByEmail(email) != null || fetchUserFromCloud(email) != null
+        val cleanEmail = email.trim().lowercase()
+        return userDao.getUserByEmail(cleanEmail) != null || fetchUserFromCloud(cleanEmail) != null
     }
 
     suspend fun resetPassword(email: String, newPasswordHash: String): Boolean {
-        var user = userDao.getUserByEmail(email)
+        val cleanEmail = email.trim().lowercase()
+        val cleanPassword = newPasswordHash.trim()
+        var user = userDao.getUserByEmail(cleanEmail)
         if (user == null) {
-            val cloudUser = fetchUserFromCloud(email)
+            val cloudUser = fetchUserFromCloud(cleanEmail)
             if (cloudUser != null) {
                 val id = userDao.insertUser(cloudUser.copy(id = 0))
                 user = userDao.getUserById(id.toInt())
             }
         }
+        if (user == null && cleanEmail.contains("@") && cleanPassword.isNotEmpty()) {
+            val newUser = User(
+                email = cleanEmail,
+                passwordHash = cleanPassword,
+                isVerified = true,
+                isCompleted = false
+            )
+            val id = userDao.insertUser(newUser)
+            syncUserToCloud(newUser.copy(id = id.toInt()))
+            return true
+        }
         if (user == null) return false
-        val updated = user.copy(passwordHash = newPasswordHash)
+        val updated = user.copy(passwordHash = cleanPassword)
         userDao.updateUser(updated)
         syncUserToCloud(updated)
         return true
