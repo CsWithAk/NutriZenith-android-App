@@ -133,6 +133,26 @@ The diagram illustrates the intended high-level architecture. The exact responsi
 
 Follow these steps to set up NutriZenith on your local machine.
 
+# 🌿 NutriZenith – AI-Powered Nutrition & Wellness App
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Android-green?style=for-the-badge&logo=android">
+  <img src="https://img.shields.io/badge/Kotlin-Programming-purple?style=for-the-badge&logo=kotlin">
+  <img src="https://img.shields.io/badge/Jetpack%20Compose-UI-blue?style=for-the-badge">
+</p>
+
+<p align="center">
+  **Your Smart Companion for Nutrition, Health & Wellness**
+</p>
+
+<p align="center">
+  <a href="https://github.com/CsWithAk/NutriZenith-android-App/release/NutriZenith.apk">
+    <img src="https://img.shields.io/badge/⬇%20Download%20APK-NutriZenith-brightgreen?style=for-the-badge">
+  </a>
+</p>
+
+---
+
 ### Prerequisites
 
 Make sure you have:
